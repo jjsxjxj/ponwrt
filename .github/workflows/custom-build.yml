@@ -43,6 +43,14 @@ jobs:
             qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo \
             uglifyjs unzip wget xmlto xz-utils zlib1g-dev zstd
 
+      - name: 缓存下载目录
+        uses: actions/cache@v4
+        with:
+          path: dl
+          key: ponwrt-dl-${{ inputs.variant }}-${{ hashFiles('feeds.conf.default', 'configs/*.config') }}
+          restore-keys: |
+            ponwrt-dl-${{ inputs.variant }}-
+
       - name: 生成定制文件包
         run: |
           mkdir -p package/custom-defaults/files
@@ -64,6 +72,8 @@ jobs:
           	$(INSTALL_BIN) ./files/98-adguardhome $(1)/etc/uci-defaults/98-adguardhome
           	$(INSTALL_DIR) $(1)/etc/adguardhome
           	$(INSTALL_CONF) ./files/adguardhome.yaml $(1)/etc/adguardhome/adguardhome.yaml
+          	$(INSTALL_DIR) $(1)/etc/openclash/core
+          	-$(INSTALL_BIN) ./files/openclash-core/clash_meta $(1)/etc/openclash/core/clash_meta
           endef
           $(eval $(call BuildPackage,custom-defaults))
           MK
@@ -301,14 +311,23 @@ jobs:
 
       - name: 预置 OpenClash 内核
         if: env.VARIANT == 'oc'
+        env:
+          MH_VERSION: v1.19.34
         run: |
-          mh=$(curl -fsSL https://api.github.com/repos/MetaCubeX/mihomo/releases/latest | python3 -c 'import json,sys;print(json.load(sys.stdin)["tag_name"])')
-          echo "mihomo: $mh"
-          curl -fsSL -o /tmp/mihomo.gz "https://github.com/MetaCubeX/mihomo/releases/download/$mh/mihomo-linux-arm64-$mh.gz"
-          gunzip -f /tmp/mihomo.gz && chmod +x /tmp/mihomo
+          url="https://github.com/MetaCubeX/mihomo/releases/download/${MH_VERSION}/mihomo-linux-arm64-${MH_VERSION}.gz"
+          echo "下载: $url"
+          for i in 1 2 3; do
+            if curl -fsSL --retry 3 --retry-delay 5 -o /tmp/mihomo.gz "$url"; then break; fi
+            echo "第 $i 次失败，重试"; sleep 10
+          done
+          ls -lh /tmp/mihomo.gz
+          gunzip -f /tmp/mihomo.gz
+          chmod +x /tmp/mihomo
+          file /tmp/mihomo | cut -c1-100
+          /tmp/mihomo -v
           mkdir -p package/custom-defaults/files/openclash-core
           cp /tmp/mihomo package/custom-defaults/files/openclash-core/clash_meta
-          /tmp/mihomo -v | head -2
+          ls -lh package/custom-defaults/files/openclash-core/
 
       - name: 更新 feeds
         run: |
@@ -328,7 +347,24 @@ jobs:
           cp .config /tmp/final.config
 
       - name: 下载源码
-        run: make download -j"$(nproc)" || make download -j1 V=s
+        run: |
+          ok=0
+          for i in 1 2 3 4 5; do
+            echo "==== 第 $i 轮 make download ===="
+            if make download -j"$(nproc)" 2>&1 | tee /tmp/dl.log; then ok=1; fi
+            # 统计本轮失败项
+            fails=$(grep -ciE "Download failed|error 40[34]" /tmp/dl.log || true)
+            echo "本轮失败计数: $fails"
+            [ "$fails" -eq 0 ] && [ "$ok" = "1" ] && break
+            sleep 30
+          done
+          echo "==== 单线程补漏 ===="
+          make -j1 download V=s 2>&1 | tail -40 || true
+          echo "==== 最终检查 ===="
+          if grep -qiE "Download failed" /tmp/dl.log; then
+            echo "仍有下载失败，列出相关项："
+            grep -iE "Download failed" -B2 /tmp/dl.log | head -30
+          fi
 
       - name: 编译
         run: make -j"$(nproc)" V=s

@@ -48,6 +48,11 @@ jobs:
           ls package/OpenAppFilter
           find package/OpenAppFilter -maxdepth 2 -name Makefile
 
+      - name: 追加 Nikki 源
+        run: |
+          echo "src-git nikki https://github.com/nikkinikki-org/OpenWrt-nikki.git" >> feeds.conf.default
+          tail -3 feeds.conf.default
+
       - name: 更新 feeds
         run: |
           ./scripts/feeds update -a
@@ -66,7 +71,7 @@ jobs:
           cat /tmp/extra.config >> .config
           make defconfig
           echo "---- 关键包是否被选中 ----"
-          grep -E "CONFIG_PACKAGE_(luci-app-adguardhome|adguardhome|luci-app-mihomo|mihomo|luci-app-oaf|kmod-oaf|appfilter|luci-app-ttyd|sqm-scripts)=" .config || echo "(未选中任何目标包)"
+          grep -E "CONFIG_PACKAGE_(luci-app-adguardhome|adguardhome|luci-app-nikki|mihomo-meta|luci-app-oaf|kmod-oaf|appfilter|luci-app-ttyd|sqm-scripts)=" .config || echo "(未选中任何目标包)"
           cp .config /tmp/final.config
 
       - name: 下载源码

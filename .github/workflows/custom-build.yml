@@ -86,6 +86,9 @@ jobs:
           	$(INSTALL_DIR) $(1)/etc/openclash/core
           	-$(INSTALL_BIN) ./files/openclash-core/clash_meta $(1)/etc/openclash/core/clash_meta
           endef
+          # 纯文件包，无需编译；不声明会在空目录里跑 make 而失败
+          define Build/Compile
+          endef
           $(eval $(call BuildPackage,custom-defaults))
           MK
 

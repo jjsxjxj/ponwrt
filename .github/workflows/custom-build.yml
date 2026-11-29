@@ -1,0 +1,98 @@
+name: Custom build (HG5382A)
+
+on:
+  workflow_dispatch:
+    inputs:
+      with_oaf:
+        description: "启用 OAF 应用行为管理（含 kmod-oaf）"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 释放构建空间
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo apt-get clean
+          df -h /
+
+      - name: 安装构建依赖
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler flex gawk \
+            gettext git g++-multilib gcc-multilib gperf help2man intltool \
+            libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev \
+            libmpfr-dev libncurses-dev libpython3-dev libreadline-dev libssl-dev \
+            libtool libyaml-dev lld llvm ninja-build p7zip-full patch pkgconf \
+            python3 python3-docutils python3-pip python3-ply python3-pyelfutils \
+            qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo \
+            uglifyjs unzip wget xmlto xz-utils zlib1g-dev zstd
+
+      - name: 拉取 OAF 源码
+        if: ${{ inputs.with_oaf }}
+        run: |
+          git clone --depth 1 https://github.com/destan19/OpenAppFilter package/OpenAppFilter
+          echo "---- OAF 包结构 ----"
+          ls package/OpenAppFilter
+          find package/OpenAppFilter -maxdepth 2 -name Makefile
+
+      - name: 更新 feeds
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: 生成 .config
+        run: |
+          cp configs/custom-hg5382a.config /tmp/custom.config
+          if [ "${{ inputs.with_oaf }}" != "true" ]; then
+            sed -i '/oaf/d' /tmp/custom.config
+          fi
+          ./scripts/kconfig.pl + configs/an7581.config configs/release.config /tmp/custom.config > .config
+          make defconfig
+          echo "---- 关键包是否被选中 ----"
+          grep -E "CONFIG_PACKAGE_(luci-app-adguardhome|adguardhome|luci-app-mihomo|mihomo|luci-app-oaf|kmod-oaf|appfilter|luci-app-ttyd|sqm-scripts)=" .config || echo "(未选中任何目标包)"
+          cp .config /tmp/final.config
+
+      - name: 下载源码
+        run: make download -j"$(nproc)" || make download -j1 V=s
+
+      - name: 编译
+        run: make -j"$(nproc)" V=s
+
+      - name: 打包
+        run: |
+          ls -lh bin/targets/airoha/an7581/ || true
+          mkdir -p release
+          tar --zstd -cf release/ponwrt-an7581-hg5382a.tar.zst -C bin/targets/airoha an7581
+          ls -lh release/
+
+      - name: 上传固件
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ponwrt-hg5382a-${{ inputs.with_oaf && 'oaf' || 'nooaf' }}
+          path: release/*.tar.zst
+          retention-days: 7
+
+      - name: 失败时保留诊断
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: diag-${{ github.run_id }}
+          path: |
+            /tmp/final.config
+            logs/
+          if-no-files-found: ignore
+          retention-days: 3

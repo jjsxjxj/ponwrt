@@ -3,10 +3,11 @@ name: Custom build (HG5382A)
 on:
   workflow_dispatch:
     inputs:
-      with_oaf:
-        description: "启用 OAF 应用行为管理（含 kmod-oaf）"
-        type: boolean
-        default: true
+      variant:
+        description: "oc = ADG+OpenClash / oaf = ADG+OAF"
+        type: choice
+        options: [oc, oaf]
+        default: oaf
 
 permissions:
   contents: read
@@ -15,6 +16,8 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
+    env:
+      VARIANT: ${{ inputs.variant }}
     steps:
       - uses: actions/checkout@v4
 
@@ -40,18 +43,272 @@ jobs:
             qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo \
             uglifyjs unzip wget xmlto xz-utils zlib1g-dev zstd
 
+      - name: 生成定制文件包
+        run: |
+          mkdir -p package/custom-defaults/files
+          cat > package/custom-defaults/Makefile <<'MK'
+          include $(TOPDIR)/rules.mk
+          PKG_NAME:=custom-defaults
+          PKG_VERSION:=1.0
+          PKG_RELEASE:=1
+          include $(INCLUDE_DIR)/package.mk
+          define Package/custom-defaults
+            SECTION:=base
+            CATEGORY:=Base system
+            TITLE:=Custom defaults (LAN IP / AdGuardHome)
+            PKGARCH:=all
+          endef
+          define Package/custom-defaults/install
+          	$(INSTALL_DIR) $(1)/etc/uci-defaults
+          	$(INSTALL_BIN) ./files/99-custom-lan $(1)/etc/uci-defaults/99-custom-lan
+          	$(INSTALL_BIN) ./files/98-adguardhome $(1)/etc/uci-defaults/98-adguardhome
+          	$(INSTALL_DIR) $(1)/etc/adguardhome
+          	$(INSTALL_CONF) ./files/adguardhome.yaml $(1)/etc/adguardhome/adguardhome.yaml
+          endef
+          $(eval $(call BuildPackage,custom-defaults))
+          MK
+
+          cat > package/custom-defaults/files/99-custom-lan <<'SH'
+          #!/bin/sh
+          uci -q batch <<'UCI'
+          set network.lan.ipaddr='192.168.3.1'
+          set network.lan.netmask='255.255.255.0'
+          set network.lan.proto='static'
+          set dhcp.lan.start='100'
+          set dhcp.lan.limit='150'
+          set dhcp.lan.dhcp_option='6,192.168.3.1'
+          commit network
+          commit dhcp
+          UCI
+          exit 0
+          SH
+
+          cat > package/custom-defaults/files/98-adguardhome <<'SH'
+          #!/bin/sh
+          uci -q set adguardhome.config.enabled='1'
+          uci -q set adguardhome.config.config_file='/etc/adguardhome/adguardhome.yaml'
+          uci -q commit adguardhome
+          uci -q set dhcp.@dnsmasq[0].port='5353'
+          uci -q commit dhcp
+          exit 0
+          SH
+
+          cat > package/custom-defaults/files/adguardhome.yaml <<'YAML'
+          http:
+            doh:
+              routes:
+                - GET /dns-query
+                - POST /dns-query
+                - GET /dns-query/{ClientID}
+                - POST /dns-query/{ClientID}
+              insecure_enabled: false
+            pprof:
+              port: 6060
+              enabled: false
+            address: 0.0.0.0:3000
+            session_ttl: 30d
+          users:
+            - name: admin
+              password: $2b$10$UDkR.WeI5WwhA0ZVzrhCrOi/G92V6LbrF5Xan6UTFKaRo.bfk7Ir.
+          auth_attempts: 5
+          block_auth_min: 15
+          http_proxy: ""
+          language: zh-cn
+          theme: auto
+          dns:
+            edns_client_subnet:
+              custom_ip: ""
+              enabled: false
+              use_custom: false
+            pending_requests:
+              enabled: true
+            ipset_file: ""
+            upstream_dns_file: ""
+            upstream_mode: load_balance
+            bind_hosts:
+              - 0.0.0.0
+            ratelimit_whitelist: []
+            dns64_prefixes: []
+            private_networks:
+              - 127.0.0.0/8
+              - 192.168.0.0/16
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - ::1/128
+            trusted_proxies:
+              - 127.0.0.0/8
+              - ::1/128
+            allowed_clients: []
+            blocked_hosts: []
+            bogus_nxdomain: []
+            bootstrap_dns:
+              - 223.5.5.5
+              - 119.29.29.29
+            disallowed_clients: []
+            fallback_dns: []
+            ipset: []
+            local_ptr_upstreams: []
+            upstream_dns:
+              - https://dns.alidns.com/dns-query
+              - https://doh.pub/dns-query
+            cache_optimistic_answer_ttl: 30s
+            cache_optimistic_max_age: 12h
+            fastest_timeout: 1s
+            upstream_timeout: 10s
+            max_goroutines: 300
+            ratelimit_subnet_len_ipv4: 24
+            ratelimit_subnet_len_ipv6: 56
+            cache_ttl_max: 0
+            cache_ttl_min: 0
+            cache_size: 4194304
+            ratelimit: 20
+            port: 53
+            aaaa_disabled: false
+            anonymize_client_ip: false
+            bootstrap_prefer_ipv6: false
+            cache_enabled: true
+            cache_optimistic: false
+            enable_dnssec: true
+            handle_ddr: true
+            hostsfile_enabled: true
+            refuse_any: true
+            serve_http3: false
+            serve_plain_dns: true
+            use_dns64: false
+            use_http3_upstreams: false
+            use_private_ptr_resolvers: true
+          tls:
+            enabled: false
+            server_name: ""
+            force_https: false
+            port_https: 443
+            port_dns_over_tls: 853
+            port_dns_over_quic: 853
+            port_dnscrypt: 0
+            dnscrypt_config_file: ""
+            certificate_chain: ""
+            private_key: ""
+            certificate_path: ""
+            private_key_path: ""
+            strict_sni_check: false
+          querylog:
+            dir_path: ""
+            ignored: []
+            interval: 90d
+            size_memory: 1000
+            enabled: true
+            file_enabled: true
+            ignored_enabled: false
+          statistics:
+            dir_path: ""
+            ignored: []
+            interval: 1d
+            enabled: true
+            ignored_enabled: false
+          filters:
+            - enabled: true
+              url: https://anti-ad.net/easylist.txt
+              name: anti-AD
+              id: 1
+          whitelist_filters: []
+          user_rules: []
+          dhcp:
+            dhcpv4:
+              gateway_ip: ""
+              range_start: ""
+              range_end: ""
+              subnet_mask: ""
+              options: []
+              icmp_timeout_msec: 1000
+              lease_duration: 86400
+            dhcpv6:
+              range_start: ""
+              lease_duration: 86400
+              ra_slaac_only: false
+              ra_allow_slaac: false
+            interface_name: ""
+            local_domain_name: lan
+            enabled: false
+          filtering:
+            blocking_ipv4: ""
+            blocking_ipv6: ""
+            blocked_services:
+              schedule:
+                time_zone: Asia/Shanghai
+              ids: []
+            protection_disabled_until: null
+            safe_search:
+              enabled: true
+              bing: true
+              duckduckgo: true
+              ecosia: true
+              google: true
+              pixabay: true
+              yandex: true
+              youtube: true
+            blocking_mode: default
+            parental_block_host: family-block.dns.adguard.com
+            safebrowsing_block_host: standard-block.dns.adguard.com
+            rewrites: []
+            safe_fs_patterns: []
+            max_http_size: 256MB
+            safebrowsing_cache_size: 1048576
+            safesearch_cache_size: 1048576
+            parental_cache_size: 1048576
+            cache_time: 30
+            filters_update_interval: 24
+            blocked_response_ttl: 10
+            filtering_enabled: true
+            rewrites_enabled: true
+            parental_enabled: false
+            safebrowsing_enabled: false
+            protection_enabled: true
+          clients:
+            runtime_sources:
+              whois: true
+              arp: true
+              rdns: false
+              dhcp: true
+              hosts: true
+            persistent: []
+          log:
+            file: ""
+            max_age: 3
+            max_backups: 0
+            max_size: 100
+            compress: false
+            enabled: true
+            local_time: false
+            verbose: false
+          os:
+            group: ""
+            user: ""
+            rlimit_nofile: 0
+          schema_version: 35
+
+          YAML
+
+          chmod +x package/custom-defaults/files/9*
+          echo "---- 文件 ----"; ls -l package/custom-defaults/files
+          echo "---- LAN 脚本 ----"; cat package/custom-defaults/files/99-custom-lan
+          echo "---- ADG 头部 ----"; head -5 package/custom-defaults/files/adguardhome.yaml
+
       - name: 拉取 OAF 源码
-        if: ${{ inputs.with_oaf }}
+        if: env.VARIANT == 'oaf'
         run: |
           git clone --depth 1 https://github.com/destan19/OpenAppFilter package/OpenAppFilter
-          echo "---- OAF 包结构 ----"
           ls package/OpenAppFilter
-          find package/OpenAppFilter -maxdepth 2 -name Makefile
 
-      - name: 追加 Nikki 源
+      - name: 预置 OpenClash 内核
+        if: env.VARIANT == 'oc'
         run: |
-          echo "src-git nikki https://github.com/nikkinikki-org/OpenWrt-nikki.git" >> feeds.conf.default
-          tail -3 feeds.conf.default
+          mh=$(curl -fsSL https://api.github.com/repos/MetaCubeX/mihomo/releases/latest | python3 -c 'import json,sys;print(json.load(sys.stdin)["tag_name"])')
+          echo "mihomo: $mh"
+          curl -fsSL -o /tmp/mihomo.gz "https://github.com/MetaCubeX/mihomo/releases/download/$mh/mihomo-linux-arm64-$mh.gz"
+          gunzip -f /tmp/mihomo.gz && chmod +x /tmp/mihomo
+          mkdir -p package/custom-defaults/files/openclash-core
+          cp /tmp/mihomo package/custom-defaults/files/openclash-core/clash_meta
+          /tmp/mihomo -v | head -2
 
       - name: 更新 feeds
         run: |
@@ -60,18 +317,14 @@ jobs:
 
       - name: 生成 .config
         run: |
-          # kconfig.pl 只接受两份输入，与官方一致先合并基础配置
           ./scripts/kconfig.pl + configs/an7581.config configs/release.config > .config
-          # 定制项去掉注释后追加，交给 make defconfig 解析依赖
-          grep -v '^[[:space:]]*#' configs/custom-hg5382a.config | grep -v '^[[:space:]]*$' > /tmp/extra.config
-          if [ "${{ inputs.with_oaf }}" != "true" ]; then
-            grep -vi 'oaf' /tmp/extra.config > /tmp/extra2.config; mv /tmp/extra2.config /tmp/extra.config
-          fi
-          echo "---- 追加的定制项 ----"; cat /tmp/extra.config
+          if [ "$VARIANT" = "oc" ]; then EXTRA=configs/custom-oc.config; else EXTRA=configs/custom-oaf.config; fi
+          grep -v '^[[:space:]]*#' "$EXTRA" | grep -v '^[[:space:]]*$' > /tmp/extra.config
+          echo "---- 定制项 ----"; cat /tmp/extra.config
           cat /tmp/extra.config >> .config
           make defconfig
-          echo "---- 关键包是否被选中 ----"
-          grep -E "CONFIG_PACKAGE_(luci-app-adguardhome|adguardhome|luci-app-nikki|mihomo-meta|luci-app-oaf|kmod-oaf|appfilter|luci-app-ttyd|sqm-scripts)=" .config || echo "(未选中任何目标包)"
+          echo "---- 关键包 ----"
+          grep -E "CONFIG_PACKAGE_(adguardhome|luci-app-adguardhome|luci-app-openclash|luci-app-oaf|kmod-oaf|appfilter|custom-defaults)=" .config || echo "(无)"
           cp .config /tmp/final.config
 
       - name: 下载源码
@@ -82,26 +335,21 @@ jobs:
 
       - name: 打包
         run: |
-          ls -lh bin/targets/airoha/an7581/ || true
           mkdir -p release
-          tar --zstd -cf release/ponwrt-an7581-hg5382a.tar.zst -C bin/targets/airoha an7581
+          tar --zstd -cf "release/ponwrt-an7581-hg5382a-$VARIANT.tar.zst" -C bin/targets/airoha an7581
           ls -lh release/
 
-      - name: 上传固件
+      - uses: actions/upload-artifact@v4
         if: success()
-        uses: actions/upload-artifact@v4
         with:
-          name: ponwrt-hg5382a-${{ inputs.with_oaf && 'oaf' || 'nooaf' }}
+          name: ponwrt-hg5382a-${{ inputs.variant }}
           path: release/*.tar.zst
           retention-days: 7
 
-      - name: 失败时保留诊断
+      - uses: actions/upload-artifact@v4
         if: always()
-        uses: actions/upload-artifact@v4
         with:
           name: diag-${{ github.run_id }}
-          path: |
-            /tmp/final.config
-            logs/
+          path: /tmp/final.config
           if-no-files-found: ignore
           retention-days: 3

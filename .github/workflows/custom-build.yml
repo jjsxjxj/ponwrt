@@ -55,11 +55,15 @@ jobs:
 
       - name: 生成 .config
         run: |
-          cp configs/custom-hg5382a.config /tmp/custom.config
+          # kconfig.pl 只接受两份输入，与官方一致先合并基础配置
+          ./scripts/kconfig.pl + configs/an7581.config configs/release.config > .config
+          # 定制项去掉注释后追加，交给 make defconfig 解析依赖
+          grep -v '^[[:space:]]*#' configs/custom-hg5382a.config | grep -v '^[[:space:]]*$' > /tmp/extra.config
           if [ "${{ inputs.with_oaf }}" != "true" ]; then
-            sed -i '/oaf/d' /tmp/custom.config
+            grep -vi 'oaf' /tmp/extra.config > /tmp/extra2.config; mv /tmp/extra2.config /tmp/extra.config
           fi
-          ./scripts/kconfig.pl + configs/an7581.config configs/release.config /tmp/custom.config > .config
+          echo "---- 追加的定制项 ----"; cat /tmp/extra.config
+          cat /tmp/extra.config >> .config
           make defconfig
           echo "---- 关键包是否被选中 ----"
           grep -E "CONFIG_PACKAGE_(luci-app-adguardhome|adguardhome|luci-app-mihomo|mihomo|luci-app-oaf|kmod-oaf|appfilter|luci-app-ttyd|sqm-scripts)=" .config || echo "(未选中任何目标包)"

@@ -51,6 +51,17 @@ jobs:
           restore-keys: |
             ponwrt-dl-${{ inputs.variant }}-
 
+      - name: 预置坏镜像的源码
+        run: |
+          mkdir -p dl
+          # immortalwrt 镜像已 404，改从 openwrt 官方源取
+          for f in lz4-1.10.0.tar.zst; do
+            if [ ! -s "dl/$f" ]; then
+              curl -fSsL --retry 3 -o "dl/$f" "https://sources.openwrt.org/$f" || echo "预置 $f 失败"
+            fi
+            ls -lh "dl/$f" 2>/dev/null || true
+          done
+
       - name: 生成定制文件包
         run: |
           mkdir -p package/custom-defaults/files
@@ -323,8 +334,10 @@ jobs:
           ls -lh /tmp/mihomo.gz
           gunzip -f /tmp/mihomo.gz
           chmod +x /tmp/mihomo
-          file /tmp/mihomo | cut -c1-100
-          /tmp/mihomo -v
+          echo "---- 校验架构（不能在 x86 runner 上执行 ARM 二进制）----"
+          file /tmp/mihomo | cut -c1-120
+          readelf -h /tmp/mihomo | grep -E "Class|Machine"
+          readelf -h /tmp/mihomo | grep -q "AArch64" || { echo "架构不对，终止"; exit 1; }
           mkdir -p package/custom-defaults/files/openclash-core
           cp /tmp/mihomo package/custom-defaults/files/openclash-core/clash_meta
           ls -lh package/custom-defaults/files/openclash-core/
